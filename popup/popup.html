@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Price Tracker</title>
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="top">
+    <img src="../icons/icon32.png" width="20" height="20" alt="">
+    <strong>Price Tracker</strong>
+    <span class="grow"></span>
+    <button class="ghost small" id="openDash" title="Open the dashboard">Dashboard ↗</button>
+  </header>
+
+  <main id="main">
+    <div class="loading muted">Reading this page…</div>
+  </main>
+
+  <footer id="runbar"></footer>
+
+  <script src="../lib/extract.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

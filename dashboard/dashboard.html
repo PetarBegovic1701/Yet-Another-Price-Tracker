@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Price Tracker</title>
+<link rel="icon" href="../icons/icon32.png">
+<link rel="stylesheet" href="../ui/base.css">
+<link rel="stylesheet" href="dashboard.css">
+</head>
+<body>
+  <aside class="side">
+    <div class="brand"><img src="../icons/icon48.png" width="26" height="26" alt=""> Price Tracker</div>
+    <nav id="nav">
+      <a href="#products" data-view="products">Products <span class="count" id="nProducts"></span></a>
+      <a href="#categories" data-view="categories">Categories <span class="count" id="nCategories"></span></a>
+      <a href="#stores" data-view="stores">Stores <span class="count" id="nStores"></span></a>
+      <a href="#activity" data-view="activity">Activity <span class="count badge" id="nUnread"></span></a>
+      <a href="#settings" data-view="settings">Settings</a>
+    </nav>
+    <div class="side-run" id="sideRun"></div>
+  </aside>
+
+  <main id="view"></main>
+
+  <div class="drawer hidden" id="drawer" role="dialog" aria-modal="true">
+    <div class="drawer-bg" data-close></div>
+    <div class="drawer-panel" id="drawerPanel"></div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <script type="module" src="dashboard.js"></script>
+</body>
+</html>
