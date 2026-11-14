@@ -5,7 +5,7 @@
 import * as db from './lib/db.js';
 import {
   DAY, getSettings, uid, normalizeUrl, normDomain, originPattern, hasAccess, hostMatches,
-  fmtPrice, fmtPct, pctChange, sameDay, isDue, nextRunAt,
+  fmtPrice, fmtPct, pctChange, sameDay, isDue, nextRunAt, shotsEnabledFor,
 } from './lib/util.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -468,7 +468,17 @@ async function checkProduct(id) {
   const store = await db.get('stores', p.storeId);
   if (!store) return { ok: false };
   const res = await readProduct(p.url, store, p);
-  return applyResult(p, store, res);
+  const out = await applyResult(p, store, res);
+  if (out && out.priceChanged) {
+    const settings = await getSettings();
+    const fresh = await db.get('products', id);
+    if (fresh && wantsShot(settings, fresh)) {
+      lastHit.set(store.id, Date.now());
+      await politeWait(store);
+      await captureShot(fresh, store, { from: out.from, to: out.to, reason: 'change' });
+    }
+  }
+  return out;
 }
 
 async function applyResult(p0, store, res) {
@@ -587,7 +597,8 @@ async function applyResult(p0, store, res) {
     await addEvent({ ...e, productId: p0.id, storeId: store.id, storeName: store.name, title: updated.title, url: updated.url, currency },
       shouldNotify(e, settings, updated));
   }
-  return { ok: true, changed: events.length > 0 };
+  const priceEv = events.find((e) => e.type === 'drop' || e.type === 'rise');
+  return { ok: true, changed: events.length > 0, priceChanged: !!priceEv, from: priceEv ? priceEv.from : null, to: priceEv ? priceEv.to : null };
 }
 
 function shouldNotify(e, settings, p) {
@@ -603,7 +614,7 @@ function shouldNotify(e, settings, p) {
   }
 }
 
-async function addProducts({ storeId, items, categoryId = null, initial = null, check = true }) {
+async function addProducts({ storeId, items, categoryId = null, initial = null, check = true, favorite = false, listIds = [] }) {
   const store = await db.get('stores', storeId);
   if (!store) throw new Error('Store not found. Add the store first.');
   const now = Date.now();
@@ -619,6 +630,11 @@ async function addProducts({ storeId, items, categoryId = null, initial = null, 
         await db.update('products', ex.id, (p) => p && { ...p, categoryIds: [...(p.categoryIds || []), categoryId] });
       }
       if (it.targetPrice != null) await db.update('products', ex.id, (p) => p && { ...p, targetPrice: it.targetPrice, targetHitAt: null });
+      if (favorite || (listIds && listIds.length)) {
+        await db.update('products', ex.id, (p) => p && {
+          ...p, favorite: p.favorite || !!favorite, listIds: [...new Set([...(p.listIds || []), ...(listIds || [])])],
+        });
+      }
       continue;
     }
     const p = {
@@ -628,6 +644,7 @@ async function addProducts({ storeId, items, categoryId = null, initial = null, 
       status: 'new', addedAt: now, lastCheckedAt: null, lastChangeAt: null, errorCount: 0,
       categoryIds: categoryId ? [categoryId] : [], targetPrice: it.targetPrice != null ? it.targetPrice : null,
       paused: false, notes: '', notify: 'default', flags: {},
+      favorite: !!favorite, listIds: [...new Set(listIds || [])], screenshots: 'default',
     };
     try { await db.add('products', p); added.push(p); } catch { existing++; }
   }
@@ -720,6 +737,81 @@ async function addCategory({ storeId, url, name, maxPages = 5, autoAdd = true, s
   };
   await db.put('categories', c);
   return { id: c.id, existed: false };
+}
+
+/* ------------------------------------------------------------------ */
+/* Screenshots                                                         */
+/* ------------------------------------------------------------------ */
+// Saved only when a price changes (or on request). The page opens in the
+// minimized worker window and is captured through the debugger API, which
+// works for tabs that are not visible. Chrome shows a short "started
+// debugging this browser" bar while it runs.
+
+const wantsShot = shotsEnabledFor;
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  return Promise.race([promise, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(message)), ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+function b64ToBlob(b64, type) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+async function captureShot(p, store, info = {}) {
+  const cfg = (await getSettings()).screenshots;
+  const now = Date.now();
+  const fail = async (error) => {
+    await db.update('products', p.id, (x) => x && { ...x, lastShotError: error, lastShotTryAt: now });
+    return { ok: false, error };
+  };
+  if (!chrome.debugger) return fail('Screenshots need the "debugger" permission. Reload the extension.');
+  if (!(await hasAccess(store.domain))) return fail(`No access to ${store.domain}.`);
+  let tabId = null;
+  let attached = false;
+  const width = Math.max(320, Math.min(2560, Number(cfg.width) || 1280));
+  const height = Math.max(320, Math.min(4000, Number(cfg.height) || 1400));
+  try {
+    const windowId = await workerWindowId();
+    const tab = await chrome.tabs.create({ windowId, url: p.url, active: false });
+    tabId = tab.id;
+    const state = await waitTabLoaded(tabId, 45000);
+    if (state === 'closed') return fail('The tab was closed while loading.');
+    const target = { tabId };
+    await chrome.debugger.attach(target, '1.3');
+    attached = true;
+    const cmd = (method, params) => chrome.debugger.sendCommand(target, method, params);
+    await cmd('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+    await sleep(Math.max(1.5, Number(store.tabWaitSec != null ? store.tabWaitSec : 3)) * 1000);
+    const sel = store.selectors && store.selectors.price;
+    if (sel) {
+      // Bring the price into view when the store has a picked price element.
+      await cmd('Runtime.evaluate', {
+        expression: `(() => { try { const el = document.querySelector(${JSON.stringify(sel)}); if (el) el.scrollIntoView({ block: 'center' }); } catch (e) {} })()`,
+      }).catch(() => {});
+      await sleep(400);
+    }
+    const shot = await withTimeout(cmd('Page.captureScreenshot', { format: 'jpeg', quality: 75 }), 25000, 'The screenshot timed out.');
+    if (!shot || !shot.data) return fail('Chrome returned no image.');
+    const blob = b64ToBlob(shot.data, 'image/jpeg');
+    const id = await db.add('shots', {
+      productId: p.id, t: Date.now(), blob, type: 'image/jpeg', width, height, size: blob.size,
+      url: p.url, title: p.title || null, currency: p.currency || null,
+      price: info.to != null ? info.to : p.price, prevPrice: info.from != null ? info.from : null, reason: info.reason || 'change',
+    });
+    await db.pruneShots(p.id, Number(cfg.keep) || 10);
+    await db.update('products', p.id, (x) => x && { ...x, lastShotAt: Date.now(), lastShotError: null, lastShotTryAt: now });
+    return { ok: true, id };
+  } catch (e) {
+    return fail(`Screenshot failed: ${e.message}`);
+  } finally {
+    if (attached) await chrome.debugger.detach({ tabId }).catch(() => {});
+    if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -866,6 +958,16 @@ const handlers = {
   },
 
   async refreshBadge() { await refreshBadge(); return { ok: true }; },
+
+  async takeShot({ productId }) {
+    const p = await db.get('products', productId);
+    if (!p) throw new Error('Product not found.');
+    const store = await db.get('stores', p.storeId);
+    if (!store) throw new Error('Store not found.');
+    const r = await captureShot(p, store, { reason: 'manual' });
+    if (!busy()) await closeWorkerWindow();
+    return r;
+  },
 
   async settingsChanged() { tick(); return { ok: true }; },
 };

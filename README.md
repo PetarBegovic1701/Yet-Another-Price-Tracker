@@ -25,6 +25,39 @@ On a single product page, the popup shows the price, its history and a target pr
 Prices are checked every day at 08:00. Change the time in **Dashboard → Settings**.
 Chrome must be running. If Chrome was closed at check time, the check runs when Chrome starts.
 
+## Organize: favorites and your own categories
+
+- Click the **★** next to a product (in the dashboard list, the product view, or the popup) to make it a favorite.
+- **My categories** (dashboard sidebar → **+**) are your own groups, such as "Gift ideas" or "New PC". A product can be in several.
+  They are separate from **Store categories**, which are store pages the extension watches for new products.
+- Select products in the list, then use **Add to category…**, **★ Favorite** or **Export CSV** in the bar above the table.
+- When you track from the popup, you can tick **Favorite** and choose a category right away.
+
+## Screenshots
+
+**Settings → Screenshots** saves a picture of the product page when its price changes: for favorites only, or for all products.
+Nothing is saved when the price stays the same. The newest 10 per product are kept (you can change this).
+
+- **Per product:** click the 📷 in the product list, or use the **Save when the price changes** switch in the product view.
+  A dashed outline on 📷 means the product has its own setting. **Use my settings** puts it back to the Settings default.
+  To change many at once, select them and use **📷 On / 📷 Off**.
+- **Timeline:** the product view shows each screenshot as a point on a timeline. Green means the price went down, red means it went up.
+  Click a point or a thumbnail to open the screenshot. In the viewer, ← and → go to older and newer screenshots, and Esc closes it.
+- **Take screenshot now** saves one immediately.
+
+The page opens in the hidden worker window and is captured with Chrome's debugger API, so the extension needs the
+`debugger` permission. Chrome shows a short "Price Tracker started debugging this browser" bar while it captures.
+
+## Export
+
+**Settings → Export** gives you the following, each for all products, favorites, one of your categories, or one store:
+
+- **Products CSV**: one row per product (price, lowest, target, stock, favorite, categories, notes).
+- **Price history CSV**: every recorded price.
+- **Screenshots ZIP**: one folder per store and product, plus `index.csv`.
+
+Choose a semicolon separator if Excel puts everything into one column. That happens in locales that use a decimal comma.
+
 ## When a price is wrong or missing
 
 Most stores publish product data (schema.org) that the extension reads. If a store does not:
@@ -47,7 +80,15 @@ Most stores publish product data (schema.org) that the extension reads. If a sto
 
 ## Privacy
 
-All data stays in your Chrome profile (IndexedDB). The extension only contacts the stores you add. Use **Settings → Download backup** to export everything as JSON, or export the price history as CSV.
+All data stays in your Chrome profile. The extension only contacts the stores you add.
+
+- Products, history, alerts, stores, your categories and screenshots are in IndexedDB:
+  `%LOCALAPPDATA%\Google\Chrome\User Data\<Profile>\IndexedDB\chrome-extension_<extension id>_0.indexeddb.leveldb`
+- Settings are in `chrome.storage.local`: `...\<Profile>\Local Extension Settings\<extension id>`
+
+Reloading the extension or updating its files keeps the data. **Removing** the extension deletes it.
+An unpacked extension's id comes from its folder path, so loading the folder from a new location also starts with empty data.
+Use **Settings → Backup → Download backup** first (tick "Include screenshots" if you want them too) and **Restore backup** afterwards.
 
 ## Files
 
@@ -57,6 +98,7 @@ All data stays in your Chrome profile (IndexedDB). The extension only contacts t
 | `background.js` | Schedule, check queue, change detection, notifications |
 | `lib/extract.js` | Reads prices, product links and pagination from a page |
 | `lib/db.js` | IndexedDB storage |
+| `lib/zip.js` | Small ZIP writer for the screenshot export |
 | `offscreen/` | Parses fetched pages (service workers have no DOM parser) |
 | `popup/` | Toolbar popup |
 | `content/picker.js` | Click-to-pick selectors |

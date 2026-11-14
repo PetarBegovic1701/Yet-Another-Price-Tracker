@@ -18,6 +18,7 @@ const S = {
   scan: null, // { links, nextUrl, pages, status, ... }
   selected: new Set(),
   scanKey: null,
+  lists: [], // "My categories"
 };
 
 $('#openDash').addEventListener('click', () => openDash());
@@ -81,6 +82,7 @@ async function init() {
   const stores = await db.getAll('stores');
   S.store = storeForUrl(stores, url);
   S.access = S.store ? await hasAccess(S.store.domain) : false;
+  S.lists = (await db.getAll('lists')).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
   await loadTracked();
   try {
     S.info = await analyze();
@@ -181,8 +183,23 @@ function productSection(p) {
       <div class="row" style="margin-top:10px">
         <input id="target" type="number" min="0" step="any" placeholder="Alert below… (optional)" style="flex:1">
         <button class="primary" data-act="trackOne" ${S.store ? '' : 'disabled title="Add the store first"'}>Track price</button>
-      </div>`}
+      </div>
+      ${organizeRow('one')}`}
   </section>`;
+}
+
+function organizeRow(prefix) {
+  return `<div class="row" style="margin-top:8px">
+    <label class="check"><input type="checkbox" id="${prefix}Fav"> <span class="fav">★</span> Favorite</label>
+    ${S.lists.length ? `<select id="${prefix}List" style="flex:1;min-width:0"><option value="">No category</option>${S.lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select>`
+      : '<span class="muted small" style="flex:1">Make your own categories in the dashboard.</span>'}
+  </div>`;
+}
+
+function organizeValues(prefix) {
+  const fav = $('#' + prefix + 'Fav');
+  const list = $('#' + prefix + 'List');
+  return { favorite: !!(fav && fav.checked), listIds: list && list.value ? [list.value] : [] };
 }
 
 function trackedControls(t) {
@@ -190,6 +207,14 @@ function trackedControls(t) {
       <input id="target" type="number" min="0" step="any" placeholder="Alert below…" value="${t.targetPrice != null ? t.targetPrice : ''}" style="flex:1">
       <button data-act="saveTarget" data-id="${t.id}">Save target</button>
       <button class="ghost" data-act="openProduct" data-id="${t.id}" title="Open in dashboard">History ↗</button>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button class="star ${t.favorite ? 'on' : ''}" data-act="toggleFav" data-id="${t.id}" aria-pressed="${t.favorite ? 'true' : 'false'}" title="${t.favorite ? 'Remove from favorites' : 'Add to favorites'}">★</button>
+      ${S.lists.map((l) => {
+        const on = (t.listIds || []).includes(l.id);
+        return `<button class="lpick ${on ? 'on' : ''}" data-act="toggleList" data-id="${t.id}" data-list="${l.id}" aria-pressed="${on}" style="--c:${esc(l.color)}"><i></i>${esc(l.name)}</button>`;
+      }).join('')}
+      ${S.lists.length ? '' : '<span class="muted small">Favorite it, or make your own categories in the dashboard.</span>'}
     </div>`;
 }
 
@@ -255,7 +280,7 @@ function scanSection(productShown) {
         <div class="muted small" style="margin:2px 0 6px 22px">New products get tracked automatically and you get an alert.</div>
         <div class="row" style="margin-left:22px"><input id="catName" value="${esc(heading)}" placeholder="Category name" style="flex:1"></div>
       </div>` : ''}
-    ${links.length ? `<div class="row end" style="margin-top:10px">
+    ${links.length ? `${organizeRow('many')}<div class="row end" style="margin-top:10px">
       <button class="primary" data-act="trackMany" ${S.store ? '' : 'disabled title="Add the store first"'}>Track ${S.selected.size} product${S.selected.size === 1 ? '' : 's'}</button>
     </div>` : ''}
   </section>`;
@@ -324,6 +349,7 @@ const actions = {
       storeId: S.store.id,
       items: [{ url: S.tab.url, title: p.title, image: p.image, currency: p.currency, targetPrice: isFinite(target) ? target : null }],
       initial: p,
+      ...organizeValues('one'),
     });
     await loadTracked();
     render();
@@ -337,6 +363,25 @@ const actions = {
   },
 
   openProduct(el) { openDash('#product=' + el.dataset.id); },
+
+  async toggleFav(el) {
+    const p = await db.update('products', el.dataset.id, (x) => x && { ...x, favorite: !x.favorite });
+    await loadTracked();
+    render();
+    toast(p && p.favorite ? 'Added to favorites' : 'Removed from favorites');
+  },
+
+  async toggleList(el) {
+    const id = el.dataset.list;
+    await db.update('products', el.dataset.id, (x) => {
+      if (!x) return x;
+      const cur = new Set(x.listIds || []);
+      if (cur.has(id)) cur.delete(id); else cur.add(id);
+      return { ...x, listIds: [...cur] };
+    });
+    await loadTracked();
+    render();
+  },
 
   selAll() { S.scan.links.forEach((l) => { if (!S.tracked.has(l.url)) S.selected.add(l.url); }); render(); },
   selNone() { S.selected.clear(); render(); },
@@ -376,7 +421,7 @@ const actions = {
       });
       categoryId = r.id;
     }
-    const r = await send('addProducts', { storeId: S.store.id, items, categoryId });
+    const r = await send('addProducts', { storeId: S.store.id, items, categoryId, ...organizeValues('many') });
     await loadTracked();
     resetSelection();
     render();

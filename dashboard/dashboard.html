@@ -13,11 +13,12 @@
     <div class="brand"><img src="../icons/icon48.png" width="26" height="26" alt=""> Price Tracker</div>
     <nav id="nav">
       <a href="#products" data-view="products">Products <span class="count" id="nProducts"></span></a>
-      <a href="#categories" data-view="categories">Categories <span class="count" id="nCategories"></span></a>
+      <a href="#categories" data-view="categories" title="Store category pages you watch for new products">Store categories <span class="count" id="nCategories"></span></a>
       <a href="#stores" data-view="stores">Stores <span class="count" id="nStores"></span></a>
       <a href="#activity" data-view="activity">Activity <span class="count badge" id="nUnread"></span></a>
       <a href="#settings" data-view="settings">Settings</a>
     </nav>
+    <div class="side-lists" id="sideLists"></div>
     <div class="side-run" id="sideRun"></div>
   </aside>
 
@@ -26,6 +27,26 @@
   <div class="drawer hidden" id="drawer" role="dialog" aria-modal="true">
     <div class="drawer-bg" data-close></div>
     <div class="drawer-panel" id="drawerPanel"></div>
+  </div>
+
+  <div class="modal hidden" id="shotModal" role="dialog" aria-modal="true" aria-labelledby="smTitle">
+    <div class="modal-bg" data-mclose></div>
+    <div class="modal-panel">
+      <div class="modal-head">
+        <div style="min-width:0;flex:1"><b id="smTitle"></b><div class="small" id="smSub"></div></div>
+        <span class="muted small" id="smCount"></span>
+        <button class="ghost close-x" data-mclose aria-label="Close">×</button>
+      </div>
+      <div class="modal-body"><img id="smImg" alt=""></div>
+      <div class="modal-foot">
+        <button id="smPrev" aria-label="Previous screenshot">‹ Older</button>
+        <button id="smNext" aria-label="Next screenshot">Newer ›</button>
+        <span style="flex:1"></span>
+        <button class="small" id="smFull">Open full size ↗</button>
+        <button class="small" id="smDl">Download</button>
+        <button class="small danger" id="smDel">Delete</button>
+      </div>
+    </div>
   </div>
 
   <div id="toasts"></div>
