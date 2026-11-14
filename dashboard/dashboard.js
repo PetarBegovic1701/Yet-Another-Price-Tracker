@@ -1190,7 +1190,7 @@ async function renderSettings() {
           <option value="favorites" ${sh.mode === 'favorites' ? 'selected' : ''}>When the price of a favorite changes</option>
           <option value="all" ${sh.mode === 'all' ? 'selected' : ''}>When the price of any product changes</option></select>
         <div class="hint">Saved only when the price changes, never on unchanged checks. You can override this per product, or take one manually from the product view.
-          The page opens in the hidden worker window. Chrome shows a short "Price Tracker started debugging this browser" bar while it takes the picture.</div></div>
+          The page opens in a small separate window that doesn't take focus and closes right after. Chrome shows a short "Price Tracker started debugging this browser" bar while it takes the picture.</div></div>
       <label for="shKeep">Keep</label><div class="inline">the newest <input id="shKeep" type="number" min="1" max="200" value="${sh.keep}" style="width:70px"> screenshots per product</div>
       <label for="shW">Page size</label><div class="inline"><input id="shW" type="number" min="320" max="2560" step="10" value="${sh.width}" style="width:80px"> × <input id="shH" type="number" min="320" max="4000" step="10" value="${sh.height}" style="width:80px"> pixels</div>
       <label>Storage</label><div class="muted" style="padding-top:6px">${shotTotal} screenshots, ${(shotBytes / 1048576).toFixed(1)} MB</div>

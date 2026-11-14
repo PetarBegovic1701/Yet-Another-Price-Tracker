@@ -742,10 +742,10 @@ async function addCategory({ storeId, url, name, maxPages = 5, autoAdd = true, s
 /* ------------------------------------------------------------------ */
 /* Screenshots                                                         */
 /* ------------------------------------------------------------------ */
-// Saved only when a price changes (or on request). The page opens in the
-// minimized worker window and is captured through the debugger API, which
-// works for tabs that are not visible. Chrome shows a short "started
-// debugging this browser" bar while it runs.
+// Saved only when a price changes (or on request). The page opens in its own
+// small, unfocused window (see openShotWindow) and is captured through the
+// debugger API. Chrome shows a short "started debugging this browser" bar
+// while it runs.
 
 const wantsShot = shotsEnabledFor;
 
@@ -772,13 +772,14 @@ async function captureShot(p, store, info = {}) {
   if (!chrome.debugger) return fail('Screenshots need the "debugger" permission. Reload the extension.');
   if (!(await hasAccess(store.domain))) return fail(`No access to ${store.domain}.`);
   let tabId = null;
+  let winId = null;
   let attached = false;
   const width = Math.max(320, Math.min(2560, Number(cfg.width) || 1280));
   const height = Math.max(320, Math.min(4000, Number(cfg.height) || 1400));
   try {
-    const windowId = await workerWindowId();
-    const tab = await chrome.tabs.create({ windowId, url: p.url, active: false });
-    tabId = tab.id;
+    const win = await openShotWindow(p.url);
+    winId = win.id;
+    tabId = win.tabs[0].id;
     const state = await waitTabLoaded(tabId, 45000);
     if (state === 'closed') return fail('The tab was closed while loading.');
     const target = { tabId };
@@ -795,7 +796,8 @@ async function captureShot(p, store, info = {}) {
       }).catch(() => {});
       await sleep(400);
     }
-    const shot = await withTimeout(cmd('Page.captureScreenshot', { format: 'jpeg', quality: 75 }), 25000, 'The screenshot timed out.');
+    const shot = await withTimeout(cmd('Page.captureScreenshot', { format: 'jpeg', quality: 75 }), 20000,
+      'The screenshot timed out. Chrome did not draw the page (is the screenshot window minimized?).');
     if (!shot || !shot.data) return fail('Chrome returned no image.');
     const blob = b64ToBlob(shot.data, 'image/jpeg');
     const id = await db.add('shots', {
@@ -810,7 +812,24 @@ async function captureShot(p, store, info = {}) {
     return fail(`Screenshot failed: ${e.message}`);
   } finally {
     if (attached) await chrome.debugger.detach({ tabId }).catch(() => {});
-    if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
+    if (winId != null) chrome.windows.remove(winId).catch(() => {});
+    else if (tabId != null) chrome.tabs.remove(tabId).catch(() => {});
+  }
+}
+
+// Chrome does not draw pages in a minimized window, so Page.captureScreenshot
+// waits forever there (this is why the shared worker window, which is
+// minimized, cannot be used). A normal window works even when it is small,
+// covered by other windows, or off-screen, and the image still has the full
+// emulated size. So each screenshot gets its own small, unfocused window,
+// placed off-screen when Chrome allows it, and closed right after.
+async function openShotWindow(url) {
+  const base = { url, type: 'popup', focused: false, state: 'normal', width: 420, height: 300 };
+  try {
+    return await chrome.windows.create({ ...base, left: -4000, top: -4000 });
+  } catch {
+    // Some setups refuse bounds that are off every screen.
+    return chrome.windows.create(base);
   }
 }
 
@@ -964,9 +983,7 @@ const handlers = {
     if (!p) throw new Error('Product not found.');
     const store = await db.get('stores', p.storeId);
     if (!store) throw new Error('Store not found.');
-    const r = await captureShot(p, store, { reason: 'manual' });
-    if (!busy()) await closeWorkerWindow();
-    return r;
+    return captureShot(p, store, { reason: 'manual' });
   },
 
   async settingsChanged() { tick(); return { ok: true }; },

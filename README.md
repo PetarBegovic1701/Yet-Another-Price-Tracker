@@ -45,8 +45,10 @@ Nothing is saved when the price stays the same. The newest 10 per product are ke
   Click a point or a thumbnail to open the screenshot. In the viewer, ← and → go to older and newer screenshots, and Esc closes it.
 - **Take screenshot now** saves one immediately.
 
-The page opens in the hidden worker window and is captured with Chrome's debugger API, so the extension needs the
-`debugger` permission. Chrome shows a short "Price Tracker started debugging this browser" bar while it captures.
+The page opens in its own small window that doesn't take focus. Chrome places it off-screen when it allows that; otherwise it can show in a
+corner for a few seconds. The window can't be minimized, because Chrome doesn't draw pages in minimized windows. The page is captured
+with Chrome's debugger API, so the extension needs the `debugger` permission. Chrome shows a short "Price Tracker started debugging
+this browser" bar while it captures.
 
 ## Export
 
