@@ -1,0 +1,23 @@
+{
+  "name": "price-tracker-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Home server for the Price Tracker extension: PostgreSQL data, API, backups.",
+  "type": "module",
+  "engines": { "node": ">=22.12" },
+  "scripts": {
+    "start": "node src/index.js",
+    "backup": "node src/backup.js",
+    "migrate": "node src/migrate.js",
+    "token": "node src/cli.js token",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "fastify": "^5.2.0",
+    "linkedom": "^0.18.9",
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.0.0"
+  }
+}

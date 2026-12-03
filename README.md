@@ -10,6 +10,11 @@ Track product prices on any web store. You add the stores yourself.
 4. Click **Load unpacked** and select the `price-tracker` folder.
 5. Pin the extension: click the puzzle icon in the toolbar, then the pin next to Price Tracker.
 
+## Home server (optional)
+
+A Docker server for your home network keeps a copy of the data in PostgreSQL and makes backups.
+Mobile access and server-side price checks are planned. Setup: [server/README.md](server/README.md).
+
 ## Use
 
 1. Open a store's category page (a list of products).

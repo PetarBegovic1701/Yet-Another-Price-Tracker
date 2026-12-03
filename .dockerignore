@@ -1,0 +1,15 @@
+# Only lib/ and server/ are copied into the image.
+**/node_modules
+.git
+.env
+backups
+server/data
+server/backups
+*.zip
+icons
+dashboard
+popup
+offscreen
+content
+ui
+docs

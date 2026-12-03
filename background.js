@@ -3,9 +3,10 @@
 // detects price and stock changes, and sends notifications.
 
 import * as db from './lib/db.js';
+import * as rules from './lib/rules.js';
 import {
   DAY, getSettings, uid, normalizeUrl, normDomain, originPattern, hasAccess, hostMatches,
-  fmtPrice, fmtPct, pctChange, sameDay, isDue, nextRunAt, shotsEnabledFor,
+  fmtPrice, fmtPct, isDue, nextRunAt, shotsEnabledFor,
 } from './lib/util.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -487,131 +488,41 @@ async function applyResult(p0, store, res) {
   if (res.retry) return { retry: true };
 
   if (res.gone) {
-    await db.update('products', p0.id, (p) => p && {
-      ...p, status: 'gone', lastCheckedAt: now, errorCount: (p.errorCount || 0) + 1,
-      lastError: `The product page is gone (HTTP ${res.status}).`,
-    });
-    if (p0.status !== 'gone') {
-      await addEvent({ type: 'gone', productId: p0.id, storeId: store.id, title: p0.title, url: p0.url }, settings.notify.errors);
-    }
+    const r = rules.onGone(p0, store, res.status, now);
+    await db.update('products', p0.id, r.update);
+    if (r.event) await addEvent(r.event, settings.notify.errors);
     return { ok: false };
   }
 
   const d = res.ok ? res.data : null;
   if (!d) {
-    const err = res.error || 'No price found on the page.';
-    const p = await db.update('products', p0.id, (x) => x && {
-      ...x, status: res.code === 'access' ? 'access' : 'error', lastCheckedAt: now, lastError: err,
-      errorCount: (x.errorCount || 0) + 1,
-      title: x.title || (res.data && res.data.title) || null,
-      image: x.image || (res.data && res.data.image) || null,
-    });
-    if (p && p.errorCount === 3) {
-      await addEvent({ type: 'error', productId: p.id, storeId: store.id, title: p.title, url: p.url, note: err }, settings.notify.errors);
-    }
+    const r = rules.onFailure(res, now);
+    const p = await db.update('products', p0.id, r.update);
+    const ev = rules.failureEvent(p, store, r.error);
+    if (ev) await addEvent(ev, settings.notify.errors);
     return { ok: false };
   }
 
-  const price = d.price != null ? d.price : null;
-  const inStock = d.inStock != null ? d.inStock : null;
-  const oldPrice = d.oldPrice != null ? d.oldPrice : null;
-  const currency = d.currency || p0.currency || store.currency || null;
-  const prev = p0.price != null ? p0.price : null;
-  const prevStock = p0.inStock != null ? p0.inStock : null;
-
   // Look back 30 days (before this check) for fake-sale signals.
-  const hist30 = (await db.history(p0.id, now - 30 * DAY, now - 1)).filter((h) => h.price != null);
-  const older = await db.history(p0.id, 0, now - 30 * DAY);
-  const inForce = older.filter((h) => h.price != null).pop();
-  const window30 = inForce ? [inForce, ...hist30] : hist30;
-  const oldestT = (older[0] && older[0].t) || (hist30[0] && hist30[0].t) || now;
-  const histSpanDays = (now - oldestT) / DAY;
-
-  const events = [];
-  const flags = { ...(p0.flags || {}) };
-
-  if (price != null && prev != null && Math.abs(price - prev) >= Math.max(0.01, prev * 0.001)) {
-    const pct = pctChange(prev, price);
-    if (price < prev) {
-      const low = window30.length ? window30.reduce((a, b) => (b.price < a.price ? b : a)) : null;
-      const fake = !!low && window30.length >= 2 && price >= low.price - 0.005;
-      events.push({ type: 'drop', from: prev, to: price, pct, fake, priorLow: low ? low.price : null, priorLowAt: low ? low.t : null });
-      flags.fakeDrop = fake;
-    } else {
-      events.push({ type: 'rise', from: prev, to: price, pct });
-      flags.fakeDrop = false;
-    }
-  }
-
-  // A crossed-out "was" price higher than anything we saw in 30 days.
-  if (price != null && oldPrice != null && histSpanDays >= 14 && window30.length) {
-    const max30 = Math.max(...window30.map((h) => h.price), price);
-    flags.inflatedWas = oldPrice > max30 * 1.02;
-    flags.wasMax30 = max30;
-  } else {
-    flags.inflatedWas = false;
-  }
-
-  if (prevStock === false && inStock === true) events.push({ type: 'instock', to: price });
-  if (prevStock === true && inStock === false) events.push({ type: 'outofstock', to: price });
-
-  let targetHitAt = p0.targetHitAt || null;
-  if (p0.targetPrice != null && price != null) {
-    if (price <= p0.targetPrice && !targetHitAt) {
-      events.push({ type: 'target', to: price, target: p0.targetPrice, from: prev });
-      targetHitAt = now;
-    } else if (price > p0.targetPrice) targetHitAt = null;
-  }
-
-  // History: one row per day unless something changed.
-  const last = await db.lastHistory(p0.id);
-  const unchanged = last && last.price === price && last.inStock === inStock && (last.oldPrice != null ? last.oldPrice : null) === oldPrice;
-  if (unchanged && sameDay(last.t, now)) await db.put('history', { ...last, seen: now });
-  else await db.add('history', { productId: p0.id, t: now, price, oldPrice, inStock, currency });
-
-  const updated = await db.update('products', p0.id, (p) => {
-    if (!p) return p;
-    const n = {
-      ...p, status: 'ok', errorCount: 0, lastError: null, lastCheckedAt: now, lastOkAt: now,
-      inStock, oldPrice, currency, source: d.source, via: res.via || null,
-      title: p.titleLocked ? p.title : d.title || p.title,
-      image: d.image || p.image, sku: d.sku || p.sku || null, gtin: d.gtin || p.gtin || null, brand: d.brand || p.brand || null,
-      variants: d.variants ? d.variants.length : 0, targetHitAt, flags,
-      firstSeenAt: p.firstSeenAt || now,
-    };
-    if (price != null) {
-      if (p.price != null && Math.abs(price - p.price) >= 0.005) { n.prevPrice = p.price; n.lastChangeAt = now; }
-      n.price = price;
-      if (p.lowest == null || price < p.lowest) { n.lowest = price; n.lowestAt = now; }
-      if (p.highest == null || price > p.highest) { n.highest = price; n.highestAt = now; }
-    }
-    return n;
+  const { window30, histSpanDays } = rules.priceWindow(
+    await db.history(p0.id, now - 30 * DAY, now - 1), await db.history(p0.id, 0, now - 30 * DAY), now);
+  const r = rules.onReading({
+    product: p0, store, data: d, via: res.via || null, now, window30, histSpanDays, last: await db.lastHistory(p0.id),
   });
 
-  for (const e of events) {
+  if (r.history.op === 'touch') await db.put('history', r.history.row);
+  else await db.add('history', r.history.row);
+  const updated = (await db.update('products', p0.id, r.update)) || p0;
+
+  for (const e of r.events) {
     if (run && run.active) {
       if (e.type === 'drop' || e.type === 'rise') run.changes++;
       if (e.type === 'drop') run.drops++;
       if (e.type === 'rise') run.rises++;
     }
-    await addEvent({ ...e, productId: p0.id, storeId: store.id, storeName: store.name, title: updated.title, url: updated.url, currency },
-      shouldNotify(e, settings, updated));
+    await addEvent(rules.readingEvent(e, updated, store, r.currency), rules.shouldNotify(e, settings, updated));
   }
-  const priceEv = events.find((e) => e.type === 'drop' || e.type === 'rise');
-  return { ok: true, changed: events.length > 0, priceChanged: !!priceEv, from: priceEv ? priceEv.from : null, to: priceEv ? priceEv.to : null };
-}
-
-function shouldNotify(e, settings, p) {
-  if (p && p.notify === 'none') return false;
-  const n = settings.notify;
-  switch (e.type) {
-    case 'drop': return n.drops && Math.abs(e.pct || 0) >= (Number(n.minDropPct) || 0);
-    case 'rise': return !!n.rises;
-    case 'target': return !!n.target;
-    case 'instock': return !!n.stock;
-    case 'outofstock': return !!n.outOfStock;
-    default: return false;
-  }
+  return r.result;
 }
 
 async function addProducts({ storeId, items, categoryId = null, initial = null, check = true, favorite = false, listIds = [] }) {
@@ -837,10 +748,8 @@ async function openShotWindow(url) {
 /* Events, notifications, badge                                        */
 /* ------------------------------------------------------------------ */
 
-const QUIET = new Set(['rise', 'outofstock', 'removed']);
-
 async function addEvent(e, notify = false) {
-  const ev = { t: Date.now(), read: QUIET.has(e.type) && !notify ? 1 : 0, ...e };
+  const ev = rules.newEvent(e, notify);
   ev.id = await db.add('events', ev);
   if (notify) await notifyEvent(ev);
   await refreshBadge();
@@ -897,7 +806,7 @@ function notifyRaw(id, { title, message, context }) {
 chrome.notifications.onClicked.addListener(async (nid) => {
   chrome.notifications.clear(nid);
   if (nid.startsWith('ev:')) {
-    const ev = await db.get('events', Number(nid.slice(3)));
+    const ev = await db.get('events', nid.slice(3));
     if (ev) {
       await db.put('events', { ...ev, read: 1 });
       await refreshBadge();

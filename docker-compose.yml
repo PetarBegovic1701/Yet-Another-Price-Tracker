@@ -1,0 +1,69 @@
+# Price Tracker home server. See server/README.md.
+#   copy .env.example to .env and set POSTGRES_PASSWORD
+#   docker compose up -d --build
+#   tailscale serve --bg 8787
+
+name: price-tracker
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: price_tracker
+      POSTGRES_USER: price_tracker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TZ: ${TZ:-UTC}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U price_tracker -d price_tracker"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # No ports: only the api and backup services reach the database.
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: price-tracker-server:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment: &server-env
+      DATABASE_URL: postgres://price_tracker:${POSTGRES_PASSWORD}@postgres:5432/price_tracker
+      TZ: ${TZ:-UTC}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      IMPORT_LIMIT_MB: ${IMPORT_LIMIT_MB:-512}
+      BACKUP_MIN_INTERVAL_MIN: ${BACKUP_MIN_INTERVAL_MIN:-30}
+      BACKUP_DAILY_AT: ${BACKUP_DAILY_AT:-03:00}
+      BACKUP_KEEP_BATCH: ${BACKUP_KEEP_BATCH:-20}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-30}
+      BACKUP_POLL_SEC: ${BACKUP_POLL_SEC:-60}
+    volumes:
+      - shots:/data/shots
+    ports:
+      # Localhost only by default: `tailscale serve` on the host publishes it to your tailnet with HTTPS.
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
+
+  backup:
+    image: price-tracker-server:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      api:
+        condition: service_started
+    command: ["node", "src/backup.js"]
+    environment: *server-env
+    healthcheck:
+      disable: true
+    volumes:
+      - shots:/data/shots:ro
+      - ${BACKUP_PATH:-./backups}:/backups
+
+volumes:
+  pgdata:
+  shots:
