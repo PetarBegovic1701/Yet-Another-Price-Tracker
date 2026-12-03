@@ -111,7 +111,6 @@ export function renderChart(container, rows, opts = {}) {
   if (opts.target != null) {
     const y = Y(opts.target).toFixed(1);
     html += `<line x1="${m.l}" x2="${W - m.r}" y1="${y}" y2="${y}" stroke="var(--down)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
-    html += `<text x="${W - m.r}" y="${y}" dy="-5" text-anchor="end" font-size="11" fill="var(--ink-2)">Target ${esc(fmtPrice(opts.target, cur))}</text>`;
   }
 
   // Store's "was" price, faint dotted.
@@ -140,7 +139,8 @@ export function renderChart(container, rows, opts = {}) {
   }
   html += `<path d="${d}" fill="none" stroke="var(--chart-line)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
 
-  // Lowest point marker + label.
+  // Lowest point marker + label (and the target label, placed so the two don't overlap).
+  let targetLabelY = null;
   const visPriced = vis.filter((r) => r.price != null);
   if (visPriced.length > 1) {
     const low = visPriced.reduce((a, b) => (b.price < a.price ? b : a));
@@ -148,7 +148,24 @@ export function renderChart(container, rows, opts = {}) {
     const ly = Y(low.price);
     html += `<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="var(--down)" stroke="var(--surface)" stroke-width="2"/>`;
     const anchor = lx > W - 120 ? 'end' : lx < m.l + 60 ? 'start' : 'middle';
-    html += `<text x="${lx.toFixed(1)}" y="${(ly + 16).toFixed(1)}" text-anchor="${anchor}" font-size="11" fill="var(--ink-2)">Lowest ${esc(fmtPrice(low.price, cur))}</text>`;
+    let lowY = ly + 16;
+    if (opts.target != null) {
+      // Keep the "Target" label (right end of its line) and the "Lowest" label apart.
+      const ty = Y(opts.target);
+      let tY = ty - 5;
+      const near = (a, b) => Math.abs(a - b) < 13;
+      const sameSide = anchor !== 'start' || lx > W - 260;
+      if (sameSide && near(tY, lowY)) {
+        if (!near(ty + 14, lowY)) tY = ty + 14;
+        else lowY = ly - 8;
+      }
+      targetLabelY = tY;
+    }
+    html += `<text x="${lx.toFixed(1)}" y="${lowY.toFixed(1)}" text-anchor="${anchor}" font-size="11" fill="var(--ink-2)">Lowest ${esc(fmtPrice(low.price, cur))}</text>`;
+  }
+  if (opts.target != null) {
+    const y = targetLabelY != null ? targetLabelY : Y(opts.target) - 5;
+    html += `<text x="${W - m.r}" y="${y.toFixed(1)}" text-anchor="end" font-size="11" fill="var(--ink-2)">Target ${esc(fmtPrice(opts.target, cur))}</text>`;
   }
   const last = visPriced[visPriced.length - 1];
   if (last) html += `<circle cx="${X(t1).toFixed(1)}" cy="${Y(last.price).toFixed(1)}" r="4" fill="var(--chart-line)" stroke="var(--surface)" stroke-width="2"/>`;

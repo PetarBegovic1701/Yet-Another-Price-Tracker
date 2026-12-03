@@ -1,17 +1,17 @@
 # Price Tracker home server
 
 PostgreSQL copy of the extension's data, an HTTP API, and automatic backups. It runs in Docker and is reached
-only through your Tailscale network. See [../docs/server-plan.md](../docs/server-plan.md) for the full plan.
+only through your Tailscale network. See [../docs/server-plan.md](../docs/server-plan.md) for the full plan, and [../docs/deploy-and-test.md](../docs/deploy-and-test.md) for a step-by-step deploy and test.
 
-Status: phase 2. The extension syncs with the server in both directions, and the server takes a backup after each
-check run. The mobile app comes in phase 3.
+Status: phase 3. The extension syncs with the server in both directions, the server takes a backup after each
+check run, and a web app (made for phones, works in any browser) shows and edits your data. Price checks still run in the extension (server checks: phase 5).
 
 ## Services
 
 | Service | What it does |
 | --- | --- |
 | `postgres` | PostgreSQL 17. Not published outside the compose network. |
-| `api` | Node API on port 8787 (host: `127.0.0.1:8787`). Applies database migrations when it starts. |
+| `api` | Node API and the web app on port 8787 (host: `127.0.0.1:8787`). Applies database migrations when it starts. |
 | `backup` | `pg_dump` after finished check batches, plus a daily dump and screenshot snapshot. |
 
 ## Install
@@ -40,6 +40,28 @@ check run. The mobile app comes in phase 3.
    docker compose exec api node src/cli.js token list
    docker compose exec api node src/cli.js token revoke <id>
    ```
+
+## Web app (for your phone)
+
+1. Make a token for the phone: `docker compose exec api node src/cli.js token create phone`.
+2. On the phone, with Tailscale connected, open `https://<host>.<tailnet>.ts.net` (the address from `tailscale serve status`).
+3. Paste the token. It is kept on the phone only.
+4. Add it to the home screen: **Share → Add to Home Screen** (iPhone, Safari) or **⋮ → Install app / Add to Home screen**
+   (Android, Chrome). It then opens like an app.
+
+What it does:
+
+- **Alerts:** price drops, targets reached, stock changes, with an unread count. Tap one to open the product.
+- **Products:** search, filters (favorites, price dropped, target reached, at lowest, out of stock, problems), your
+  categories, stores, sorting, and a small price chart per product.
+- **Product:** price chart (1M / 3M / 1Y / all), lowest/average/highest, screenshots, recorded prices, and edits:
+  favorite, target price, your categories, notes, pause, notifications, screenshots.
+- **Lists:** add, rename and delete "My categories".
+- **Status:** counts, the last check run and its backup, the last backup, **Back up now**, disconnect this phone.
+
+Edits are saved on the server right away and reach the extension on its next sync. If the extension changed the same
+product meanwhile, both changes are kept (field by field). Pages you opened stay readable when the phone is offline.
+Adding new products and starting checks from the phone come in phase 4.
 
 ## Connect the extension
 
@@ -105,6 +127,14 @@ Every route except `/api/health` needs `Authorization: Bearer <token>`. Records 
 | `POST /api/sync` | `{ changes: [{ table, id, rev, fields, data }], force? }`. `data: null` deletes. Result per change: `ok`, `merged` (with `data`), `deleted`, `conflict`. |
 | `POST /api/sync/replace/start`, `/finish` | Replace the server's data with a device's full upload. |
 | `PUT /api/shots/:id/image` | Screenshot image bytes (`Content-Type: image/jpeg`), after its record was pushed. |
+| `GET /api/products?history=<days>` | Adds `recent` (price points of the last N days) to each product, for sparklines. |
+| `PATCH /api/products/:id` | Any of `targetPrice`, `favorite`, `listIds`, `notes`, `paused`, `notify`, `screenshots`, `title`. |
+| `POST /api/products/bulk` | `{ ids, patch }`, same fields. |
+| `POST /api/products/lists` | `{ ids, listId, add }` adds or removes one of "My categories". |
+| `DELETE /api/products/:id` | Deletes a product with its history, alerts and screenshots. |
+| `POST /api/events/read` | `{ ids }` or `{ all: true }`. |
+| `POST /api/lists`, `PATCH /api/lists/:id`, `DELETE /api/lists/:id` | "My categories". Deleting takes it off every product. |
+| `GET /` and `/shared/…` | The web app (no token needed for the files; the app sends its token to `/api`). |
 
 ## Backups
 

@@ -61,7 +61,27 @@ export default async function readRoutes(app) {
         ${q.q ? sql`AND (title ILIKE ${'%' + q.q + '%'} OR url ILIKE ${'%' + q.q + '%'})` : sql``}
       ORDER BY title NULLS LAST, id
       LIMIT ${limit} OFFSET ${offset}`;
-    return rows.map((r) => r.data);
+    const products = rows.map((r) => r.data);
+    // ?history=<days>: each product gets `recent`, its price points of the last N days
+    // plus the one in force at the start (enough for a sparkline).
+    const days = int(q.history, 0, 365);
+    if (days && products.length) {
+      const since = Date.now() - days * 864e5;
+      const ids = products.map((p) => p.id);
+      const pts = await sql`
+        SELECT product_id, json_agg(json_build_object('t', t, 'price', price) ORDER BY t) AS pts
+        FROM (
+          (SELECT product_id, t, price FROM history WHERE NOT deleted AND product_id IN ${sql(ids)} AND t >= ${since})
+          UNION ALL
+          (SELECT DISTINCT ON (product_id) product_id, t, price FROM history
+           WHERE NOT deleted AND product_id IN ${sql(ids)} AND t < ${since} AND price IS NOT NULL
+           ORDER BY product_id, t DESC)
+        ) h
+        GROUP BY product_id`;
+      const by = new Map(pts.map((r) => [r.product_id, r.pts.map((x) => ({ t: Number(x.t), price: x.price == null ? null : Number(x.price) }))]));
+      for (const p of products) p.recent = by.get(p.id) || [];
+    }
+    return products;
   });
 
   app.get('/api/products/:id', async (req, reply) => {

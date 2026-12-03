@@ -7,7 +7,7 @@ import * as rules from './lib/rules.js';
 import * as sync from './lib/sync.js';
 import {
   DAY, getSettings, uid, normalizeUrl, normDomain, originPattern, hasAccess, hostMatches,
-  fmtPrice, fmtPct, isDue, nextRunAt, shotsEnabledFor,
+  isDue, nextRunAt, shotsEnabledFor,
 } from './lib/util.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -782,31 +782,9 @@ async function addEvent(e, notify = false) {
   return ev;
 }
 
-function eventText(ev) {
-  const P = (v) => fmtPrice(v, ev.currency);
-  switch (ev.type) {
-    case 'drop': return {
-      title: `Price drop ${fmtPct(ev.pct)}: ${P(ev.to)}`,
-      message: ev.title || ev.url,
-      context: `was ${P(ev.from)}` + (ev.storeName ? ` · ${ev.storeName}` : '') + (ev.fake ? ' · not lower than its 30-day low' : ''),
-    };
-    case 'rise': return { title: `Price up ${fmtPct(ev.pct)}: ${P(ev.to)}`, message: ev.title || ev.url, context: `was ${P(ev.from)}` };
-    case 'target': return { title: `Target reached: ${P(ev.to)}`, message: ev.title || ev.url, context: `Your target: ${P(ev.target)}` };
-    case 'instock': return { title: 'Back in stock', message: ev.title || ev.url, context: ev.to != null ? P(ev.to) : '' };
-    case 'outofstock': return { title: 'Out of stock', message: ev.title || ev.url, context: ev.storeName || '' };
-    case 'new-in-category': return {
-      title: `${ev.count} new product${ev.count > 1 ? 's' : ''} in ${ev.title}`,
-      message: (ev.titles || []).slice(0, 3).join('\n'),
-      context: ev.added ? `${ev.added} added to tracking` : '',
-    };
-    case 'gone': return { title: 'Product page removed', message: ev.title || ev.url, context: 'The store returns "not found".' };
-    case 'error': return { title: 'Can\'t read a price', message: ev.title || ev.url, context: ev.note || '' };
-    default: return { title: 'Price Tracker', message: ev.title || '' };
-  }
-}
 
 async function notifyEvent(ev) {
-  const txt = eventText(ev);
+  const txt = rules.eventText(ev);
   const s = await getSettings();
   if (run && run.active) {
     if (run.notified >= s.maxIndividualNotifications) {

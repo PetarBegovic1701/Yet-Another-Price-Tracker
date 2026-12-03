@@ -1,19 +1,19 @@
-# Plan: home server, mobile app and server-side price checks
+# Plan: home server, web app and server-side price checks
 
-Status: phases 0, 1 and 2 done (branch `feature/home-server`). Plan date: 2026-12-03.
+Status: phases 0 to 3 done (branch `feature/home-server`). Plan date: 2026-12-03.
 
 ## Goal
 
 - One main copy of the data in **PostgreSQL** on the home server (Docker, reachable only through Tailscale).
 - The **server checks prices** around the clock. The **extension is the fallback** for stores the server cannot read
   (bot blocking, stores that need your login), and it keeps the popup, pick tools and add-from-browser flows.
-- A **mobile web app (PWA)** reads the data and sends actions. Actions that need the browser are relayed to the extension.
+- A **web app** (phone-first; installable on the home screen as a PWA) reads the data and sends actions. Actions that need the browser are relayed to the extension.
 - A **backup** is made after every finished check batch, plus once a day.
 
 ## Architecture
 
 ```
- Phone PWA ──HTTPS (tailscale serve)──►  api  (Node 22, Fastify)  ◄──── extension
+ Phone browser ──HTTPS (tailscale serve)──►  api  (Node 22, Fastify)  ◄──── extension
                                           │  REST + sync + commands       (IndexedDB = cache + outbox)
                                           ▼
                                        postgres ◄── checker (Node + linkedom, Playwright for JS stores)
@@ -21,7 +21,7 @@ Status: phases 0, 1 and 2 done (branch `feature/home-server`). Plan date: 2026-1
                                        backup (pg_dump on batch finish + daily, keep N)
 ```
 
-docker-compose services: `postgres`, `api` (also serves the PWA), `checker` (phase 5), `backup`. Optional: `ntfy` for phone alerts.
+docker-compose services: `postgres`, `api` (also serves the web app), `checker` (phase 5), `backup`. Optional: `ntfy` for phone alerts.
 
 Everything is JavaScript, so the server reuses the extension's code directly:
 
@@ -89,7 +89,7 @@ Every mutable row has `rev bigint` (from one global sequence), `updated_at` and 
   The server runs what it can. Rows with the target `extension` wait for the extension.
 - The extension checks for commands on every `tick`. The interval goes from 5 min to 1 min
   (`chrome.alarms` allows 30 s). Optional later: a WebSocket from the service worker for instant delivery.
-- **Limit:** commands for the extension run only while desktop Chrome is running. The PWA shows each command's
+- **Limit:** commands for the extension run only while desktop Chrome is running. The web app shows each command's
   status (queued, running, done, failed) so this is visible.
 
 ## Backups
@@ -101,18 +101,18 @@ Every mutable row has `rev bigint` (from one global sequence), `updated_at` and 
 - `GET /api/backups` lists them. Restoring uses a documented `pg_restore` command (it is not exposed in the app).
 - The extension's JSON backup stays, and the server can **import** it, which is how the existing data gets in.
 
-## Mobile app (PWA)
+## Web app (for the phone)
 
 - Plain HTML/JS like the extension (no build step), served by `api` at `/`. Reuses `ui/chart.js` and `ui/base.css`.
 - Views: alerts, product list (search, favorites, My categories, store), product view (price chart, history, screenshots,
   target, notes), stores and run status, commands with their status.
-- Installable on the home screen. `tailscale serve` provides the HTTPS that PWAs need.
+- Installable on the home screen. `tailscale serve` provides the HTTPS that home-screen web apps need.
 - Phone alerts: ntfy (self-hosted container) or Web Push. The server sends them for events it creates.
 
 ## Security
 
 - Exposed only on the tailnet (`tailscale serve`, never `funnel`). Postgres is not published outside the compose network.
-- The extension and PWA use a bearer token (one per device, revocable, set in Dashboard → Settings → Server).
+- The extension and the web app use a bearer token (one per device, revocable, set in Dashboard → Settings → Server).
 - The extension needs host permission for the server URL (`optional_host_permissions` already allows asking for it).
 
 ## Repository layout
@@ -121,7 +121,7 @@ Every mutable row has `rev bigint` (from one global sequence), `updated_at` and 
 / (extension stays at the root: moving it changes an unpacked extension's ID and its IndexedDB)
 lib/        shared: extract.js, util.js, rules.js (new)
 server/     api/, checker/, backup/, migrations/, Dockerfile(s), package.json
-web/        the PWA
+web/        the web app
 docker-compose.yml, .env.example, .dockerignore
 ```
 
@@ -135,8 +135,9 @@ Each phase is usable on its own and leaves the extension working.
    read API, backup service (daily + `POST /api/batches/:id/finish`). See [server/README.md](../server/README.md).
 2. **Sync.** ✅ Extension Settings → Home server (URL, token, test, first-connect choice), pull/push with field-level
    merge, `finishRun` → finish batch → backup. Revs are commit-ordered (advisory lock in the row trigger, migration 002).
-3. **PWA (read + edits).** List, product view, alerts, target/favorite/lists from the phone.
-4. **Command relay.** `commands` table, extension polling, status in the PWA.
+3. **Web app (read + edits).** ✅ Alerts, products (filters, sparklines), product view (chart, screenshots, edits),
+   lists, status. Served by `api` from `web/`; reuses `lib/util.js`, `lib/rules.js` (alert texts), `ui/chart.js`, `ui/base.css`.
+4. **Command relay.** `commands` table, extension polling, status in the web app.
 5. **Server checker.** fetch + linkedom, Playwright for JS stores, scheduler and job leasing,
    `checker` per store with automatic fallback to the extension.
 6. **Extras.** Server screenshots with Playwright, ntfy/Web Push alerts, optional WebSocket relay.

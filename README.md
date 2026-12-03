@@ -14,7 +14,8 @@ Track product prices on any web store. You add the stores yourself.
 
 A Docker server for your home network keeps the data in PostgreSQL, syncs with the extension
 (**Dashboard → Settings → Home server**) and makes a backup after each check run.
-Mobile access and server-side price checks are planned. Setup: [server/README.md](server/README.md).
+It also serves a web app you can open on your phone (alerts, prices, charts, target prices, favorites).
+Server-side price checks are planned. Setup: [server/README.md](server/README.md). Step-by-step deploy and test: [docs/deploy-and-test.md](docs/deploy-and-test.md).
 
 ## Use
 

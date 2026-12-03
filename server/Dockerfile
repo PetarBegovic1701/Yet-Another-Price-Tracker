@@ -11,6 +11,9 @@ COPY server/package.json server/package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY lib/ /app/lib/
+# The web app and the extension UI files it reuses (served at / and /shared/).
+COPY web/ /app/web/
+COPY ui/chart.js ui/base.css /app/ui/
 COPY server/src/ ./src/
 COPY server/migrations/ ./migrations/
 

@@ -1,4 +1,4 @@
-# Only lib/ and server/ are copied into the image.
+# Only lib/, server/, web/ and two files from ui/ are copied into the image.
 **/node_modules
 .git
 .env
@@ -11,5 +11,4 @@ dashboard
 popup
 offscreen
 content
-ui
 docs

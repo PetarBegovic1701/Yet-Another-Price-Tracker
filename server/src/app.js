@@ -6,6 +6,8 @@ import { sql } from './db.js';
 import readRoutes from './routes/read.js';
 import adminRoutes from './routes/admin.js';
 import syncRoutes from './routes/sync.js';
+import writeRoutes from './routes/write.js';
+import webRoutes from './routes/web.js';
 
 export async function buildApp(opts = {}) {
   const app = Fastify({
@@ -25,9 +27,9 @@ export async function buildApp(opts = {}) {
   await app.register(readRoutes);
   await app.register(adminRoutes);
   await app.register(syncRoutes);
-
-  // The mobile app is served from / in phase 3.
-  app.get('/', async (req, reply) => reply.type('text/plain').send('Price Tracker server is running. The mobile app comes in a later version.\n'));
+  await app.register(writeRoutes);
+  // The web app at / (registered last: it answers the paths the API does not).
+  await app.register(webRoutes);
 
   app.setErrorHandler((err, req, reply) => {
     const code = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;

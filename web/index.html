@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f7a4d">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Price Tracker</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="/shared/ui/base.css">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <header class="top">
+    <button class="icon-btn" id="back" aria-label="Back" hidden>‹</button>
+    <h1 id="title">Price Tracker</h1>
+    <span id="net" class="net" hidden>Offline</span>
+    <button class="icon-btn" id="refresh" aria-label="Refresh">↻</button>
+  </header>
+  <main id="view" aria-live="polite"></main>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <a href="#/alerts" data-tab="alerts"><span class="ic">🔔</span><span>Alerts</span><b id="unread" class="badge" hidden></b></a>
+    <a href="#/products" data-tab="products"><span class="ic">🏷️</span><span>Products</span></a>
+    <a href="#/lists" data-tab="lists"><span class="ic">★</span><span>Lists</span></a>
+    <a href="#/status" data-tab="status"><span class="ic">⚙︎</span><span>Status</span></a>
+  </nav>
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
