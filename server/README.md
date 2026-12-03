@@ -3,8 +3,8 @@
 PostgreSQL copy of the extension's data, an HTTP API, and automatic backups. It runs in Docker and is reached
 only through your Tailscale network. See [../docs/server-plan.md](../docs/server-plan.md) for the full plan.
 
-Status: phase 1. The server stores data, imports the extension's backups and takes backups. The extension does not sync
-with it yet (phase 2), and the mobile app comes in phase 3.
+Status: phase 2. The extension syncs with the server in both directions, and the server takes a backup after each
+check run. The mobile app comes in phase 3.
 
 ## Services
 
@@ -41,7 +41,34 @@ with it yet (phase 2), and the mobile app comes in phase 3.
    docker compose exec api node src/cli.js token revoke <id>
    ```
 
-## Import your current data
+## Connect the extension
+
+1. Make a token for the browser: `docker compose exec api node src/cli.js token create laptop`.
+2. In the extension: **Dashboard → Settings → Home server**. Enter the address from `tailscale serve status` and the token.
+   Click **Test connection**, then **Save**. Chrome asks for access to the server's address: allow it.
+3. Choose how to start, then click **Connect and sync**:
+   - **Merge** (recommended): everything from the browser is sent, then what is only on the server comes down.
+     Where both have a record, the browser's copy is kept.
+   - **Replace the server's data**: the server becomes an exact copy of the browser.
+   - **Replace this browser's data**: the browser becomes an exact copy of the server. Download a backup first.
+
+After that the extension syncs after every check run, every few minutes while Chrome is open, and when Chrome starts.
+**Sync now** in the same section syncs immediately. The section shows the last sync, changes waiting to be sent, and records
+that could not be synced.
+
+### How sync works
+
+- Every change in the extension is recorded (with the fields that changed) and sent on the next sync.
+  Records remember which server version they are based on.
+- If the server's copy changed in the meantime (for example, you set a target price on your phone while the extension
+  checked the price), only the fields the extension changed are applied. Both edits survive.
+- A delete wins over an edit. Deleting a product also deletes its history, alerts and screenshots everywhere.
+- A product link that exists on both sides with different ids cannot be synced. It is listed under the Home server section.
+- Restoring a backup or deleting all data in the extension replaces the server's data with the browser's on the next sync.
+- If the server can't be reached, the extension keeps working and sends its changes later.
+- Settings sync too. The server address and token stay in each browser.
+
+## Import a backup without the extension
 
 In the extension: **Dashboard → Settings → Backup → Download backup (JSON)**. Tick the screenshots option to include them.
 
@@ -56,7 +83,7 @@ curl -X POST ... "https://<host>.<tailnet>.ts.net/api/import?mode=replace&confir
 
 History, alert and screenshot rows get the same ids as in the upgraded extension, so importing twice does not duplicate them.
 
-## API (phase 1)
+## API
 
 Every route except `/api/health` needs `Authorization: Bearer <token>`. Records have the same shape as in the extension.
 
@@ -74,6 +101,10 @@ Every route except `/api/health` needs `Authorization: Bearer <token>`. Records 
 | `POST /api/batches` | `{ id?, source: "extension"\|"server", reason?, startedAt? }` |
 | `POST /api/batches/:id/finish` | `{ finishedAt?, summary? }`. Queues a backup. |
 | `GET /api/batches`, `GET /api/backups`, `POST /api/backups` | `POST /api/backups` asks for a manual dump. |
+| `GET /api/sync?since=&limit=` | Changes after a rev, in commit order: `{ rev, more, changes: [{ table, id, rev, deleted, data }] }`. |
+| `POST /api/sync` | `{ changes: [{ table, id, rev, fields, data }], force? }`. `data: null` deletes. Result per change: `ok`, `merged` (with `data`), `deleted`, `conflict`. |
+| `POST /api/sync/replace/start`, `/finish` | Replace the server's data with a device's full upload. |
+| `PUT /api/shots/:id/image` | Screenshot image bytes (`Content-Type: image/jpeg`), after its record was pushed. |
 
 ## Backups
 
@@ -110,12 +141,15 @@ Screenshot files: copy a folder from `backups/shots/` back into the `shots` volu
 ```sh
 cd server
 npm install
-npm test                      # unit tests: shared rules, extract.js in Node, IndexedDB upgrade
+npm test                      # unit tests: shared rules, extract.js in Node, IndexedDB upgrade and outbox
 
 # API tests need a throwaway PostgreSQL (the test drops and recreates its schema):
 docker run -d --name pt-test-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 postgres:17-alpine
 TEST_DATABASE_URL=postgres://postgres:test@127.0.0.1:55432/postgres npm test
 ```
+
+With `TEST_DATABASE_URL`, the tests also run the extension's real sync code (`lib/sync.js`, `lib/db.js`) against a running
+server, with a fake IndexedDB and a mocked `chrome.storage`.
 
 The server imports the extension's `lib/` directly (`rules.js`, `util.js`, and `extract.js` through `src/extract.js`),
 so the Docker build context is the repository root.

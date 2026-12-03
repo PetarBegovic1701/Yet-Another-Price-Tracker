@@ -5,6 +5,7 @@ import { requireToken } from './auth.js';
 import { sql } from './db.js';
 import readRoutes from './routes/read.js';
 import adminRoutes from './routes/admin.js';
+import syncRoutes from './routes/sync.js';
 
 export async function buildApp(opts = {}) {
   const app = Fastify({
@@ -23,6 +24,7 @@ export async function buildApp(opts = {}) {
 
   await app.register(readRoutes);
   await app.register(adminRoutes);
+  await app.register(syncRoutes);
 
   // The mobile app is served from / in phase 3.
   app.get('/', async (req, reply) => reply.type('text/plain').send('Price Tracker server is running. The mobile app comes in a later version.\n'));

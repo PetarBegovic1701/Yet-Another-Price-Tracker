@@ -1,6 +1,6 @@
 # Plan: home server, mobile app and server-side price checks
 
-Status: phases 0 and 1 done (branch `feature/home-server`). Plan date: 2026-12-03.
+Status: phases 0, 1 and 2 done (branch `feature/home-server`). Plan date: 2026-12-03.
 
 ## Goal
 
@@ -61,8 +61,10 @@ Every mutable row has `rev bigint` (from one global sequence), `updated_at` and 
   them into IndexedDB. It runs on every `tick` alarm, on Chrome start and after each batch.
 - **Push:** the extension writes locally as today, and also appends the change to an `outbox` object store.
   `POST /api/sync` sends the outbox. Records get client-made UUIDs, so a resend is harmless.
-- **Conflicts:** last writer wins per record for user fields (target, favorite, notes, lists).
-  History and events are append-only, so they never conflict.
+- **Conflicts:** each outbox entry lists the fields that changed, and each local record keeps `_rev` (the server rev it
+  is based on). If the server row is newer than `_rev`, only the changed fields are applied (field-level merge).
+  A whole-record change (new record, `put` without a previous version) wins as a whole. Deletes win over edits.
+- **Duplicate links:** a product url that exists on both sides with different ids is reported, not merged.
 - **Offline:** if the server is down, the extension keeps working on IndexedDB and sends the outbox later.
 - IndexedDB moves to version 3: an `outbox` store, and UUID keys for `history`, `events` and `shots`
   (today they are auto-increment numbers). The upgrade copies existing rows to new keys.
@@ -131,7 +133,8 @@ Each phase is usable on its own and leaves the extension working.
    Make `extract.js` load in Node with linkedom. IndexedDB v3 (UUID keys, outbox).
 1. **Server skeleton.** ✅ docker-compose, Postgres schema + migrations, token auth, import of the JSON backup,
    read API, backup service (daily + `POST /api/batches/:id/finish`). See [server/README.md](../server/README.md).
-2. **Sync.** Extension Settings → Server (URL, token, test), pull/push, `finishRun` → finish batch → backup.
+2. **Sync.** ✅ Extension Settings → Home server (URL, token, test, first-connect choice), pull/push with field-level
+   merge, `finishRun` → finish batch → backup. Revs are commit-ordered (advisory lock in the row trigger, migration 002).
 3. **PWA (read + edits).** List, product view, alerts, target/favorite/lists from the phone.
 4. **Command relay.** `commands` table, extension polling, status in the PWA.
 5. **Server checker.** fetch + linkedom, Playwright for JS stores, scheduler and job leasing,

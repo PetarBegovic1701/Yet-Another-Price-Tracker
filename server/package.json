@@ -10,7 +10,7 @@
     "backup": "node src/backup.js",
     "migrate": "node src/migrate.js",
     "token": "node src/cli.js token",
-    "test": "node --test test/"
+    "test": "node --test --test-concurrency=1 test/"
   },
   "dependencies": {
     "fastify": "^5.2.0",

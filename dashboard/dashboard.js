@@ -6,6 +6,7 @@ import {
 } from '../lib/util.js';
 import { renderChart, sparkline } from '../ui/chart.js';
 import { makeZip } from '../lib/zip.js';
+import { normalizeServerUrl, serverOrigin } from '../lib/sync.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -646,7 +647,7 @@ function shotsWhy(p) {
 const shotKind = (x) => (x.prevPrice != null && x.price != null && x.price !== x.prevPrice ? (x.price < x.prevPrice ? 'down' : 'up') : '');
 
 async function renderShots(productId, el) {
-  const list = (await db.shots(productId)).reverse(); // oldest first
+  const list = ((await db.shots(productId)).filter((x) => x.blob)).reverse(); // oldest first
   if (!el.isConnected) return;
   const product = D.products.find((p) => p.id === productId);
   if (!list.length) {
@@ -812,7 +813,7 @@ async function exportShotsZip(products, label = 'all') {
   const files = [];
   const index = [['file', 'date', 'store', 'product', 'url', 'previous_price', 'price', 'currency', 'reason']];
   for (const p of products) {
-    const list = await db.shots(p.id);
+    const list = (await db.shots(p.id)).filter((x) => x.blob);
     const s = D.storeById.get(p.storeId) || {};
     const folder = `${safeName(s.name)}/${safeName(p.title || p.url)}`;
     for (const x of list) {
@@ -1154,6 +1155,7 @@ async function renderActivity() {
 
 async function renderSettings() {
   const s = await getSettings();
+  D.server = await send('serverStatus').catch(() => null);
   const n = s.notify;
   const sh = s.screenshots;
   let shotTotal = 0;
@@ -1215,8 +1217,12 @@ async function renderSettings() {
       </div>
     </fieldset>
 
+    <fieldset class="card" id="serverCard"><legend>Home server</legend><div class="muted">Loading…</div></fieldset>
+
     <fieldset class="card"><legend>Backup</legend>
-      <p class="muted" style="margin-top:0">Everything stays in this Chrome profile. Nothing is sent anywhere except the store pages being checked.
+      <p class="muted" style="margin-top:0">${D.server && D.server.config.connected
+        ? 'Data is kept in this Chrome profile and synced with your home server, which also makes its own backups.'
+        : 'Everything stays in this Chrome profile. Nothing is sent anywhere except the store pages being checked.'}
         A backup holds all stores, products, history, alerts, your categories and settings. Make one before you remove or move the extension.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <button id="expJson">Download backup (JSON)</button>
@@ -1232,6 +1238,7 @@ async function renderSettings() {
     if (v.startsWith('store:')) { const id = v.slice(6); return [D.products.filter((p) => p.storeId === id), (D.storeById.get(id) || {}).name]; }
     return [D.products.filter((p) => inList(p, v)), v === 'fav' ? 'favorites' : (D.listById.get(v) || {}).name];
   };
+  renderServerCard();
   $('#csvSep').onchange = async (e) => { await saveSettings({ csvSeparator: e.target.value }); };
   $('#expProducts').onclick = () => { const [list, label] = scoped(); exportProductsCsv(list, label); };
   $('#expShots').onclick = async (e) => {
@@ -1267,8 +1274,8 @@ async function renderSettings() {
       if ($('#expJsonShots').checked) {
         data.shots = [];
         for (const x of await db.getAll('shots')) {
-          const { blob, ...rest } = x;
-          data.shots.push({ ...rest, data: await blobToDataUrl(blob) });
+          const { blob, remoteImage, _rev, ...rest } = x;
+          if (blob) data.shots.push({ ...rest, data: await blobToDataUrl(blob) });
         }
       }
       download(`price-tracker-backup-${stamp()}.json`, JSON.stringify(data), 'application/json');
@@ -1311,6 +1318,141 @@ async function renderSettings() {
   };
 }
 
+/* ---------------- Home server ---------------- */
+
+const SYNC_MODES = [
+  ['merge', 'Merge (recommended)', 'Send everything from this browser, then add what is only on the server. Where both have a record, this browser\'s copy is kept.'],
+  ['upload', 'Replace the server\'s data', 'The server becomes an exact copy of this browser. Server data that is not in this browser is deleted.'],
+  ['download', 'Replace this browser\'s data', 'This browser becomes an exact copy of the server. Data that is only in this browser is deleted. Download a backup first.'],
+];
+
+/** Asks Chrome for access to the server's address. Call it first in a click handler (it needs the click). */
+function requestServerAccess(url) {
+  const origin = serverOrigin(url);
+  if (!origin) return Promise.reject(new Error('Enter a valid server address, e.g. https://homelab.your-tailnet.ts.net'));
+  return chrome.permissions.request({ origins: [origin] }).then((ok) => {
+    if (!ok) throw new Error('Chrome access to the server was not allowed.');
+  });
+}
+
+function syncSummary(st) {
+  if (st.syncing || st.running) return '<b>Syncing…</b>';
+  const parts = [];
+  if (st.lastError) parts.push(`<span class="err">Last sync failed ${esc(timeAgo(st.lastErrorAt))}: ${esc(st.lastError)}</span>`);
+  if (st.lastOkAt) {
+    const r = st.lastResult || {};
+    const what = [r.pushed ? `${r.pushed} sent` : '', r.pulled ? `${r.pulled} received` : '', r.batches ? `${r.batches} check run${r.batches > 1 ? 's' : ''} reported` : '']
+      .filter(Boolean).join(', ');
+    parts.push(`Last synced <b>${esc(timeAgo(st.lastOkAt))}</b>${what ? ` (${esc(what)})` : ''}.`);
+  } else if (!st.lastError) parts.push('Not synced yet.');
+  parts.push(st.pending ? `${st.pending} change${st.pending > 1 ? 's' : ''} waiting to be sent.` : 'Nothing waiting to be sent.');
+  if (st.batchesWaiting) parts.push(`${st.batchesWaiting} finished check run${st.batchesWaiting > 1 ? 's' : ''} waiting to be reported.`);
+  return parts.join(' ');
+}
+
+async function renderServerCard() {
+  const el = $('#serverCard');
+  if (!el) return;
+  const st = await send('serverStatus').catch((e) => ({ error: e.message }));
+  D.server = st;
+  if (st.error) { el.innerHTML = `<legend>Home server</legend><div class="err">${esc(st.error)}</div>`; return; }
+  const c = st.config;
+  const saved = !!(c.url && c.hasToken);
+  const editing = el.dataset.editing === '1' || !saved;
+  const conflicts = st.conflicts || [];
+
+  const form = `<div class="form-grid">
+      <label for="srvUrl">Server address</label><div><input id="srvUrl" type="url" value="${esc(c.url)}" placeholder="https://homelab.your-tailnet.ts.net" style="max-width:420px">
+        <div class="hint">The address from <code>tailscale serve status</code> on your server. See server/README.md.</div></div>
+      <label for="srvToken">Token</label><div><input id="srvToken" type="password" autocomplete="off" placeholder="${c.hasToken ? 'Saved. Enter a new token to replace it.' : 'pt_…'}" style="max-width:420px">
+        <div class="hint">Make one on the server: <code>docker compose exec api node src/cli.js token create laptop</code></div></div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button id="srvTest">Test connection</button><button class="primary" id="srvSave">Save</button>
+      ${c.connected ? '<button id="srvCancel">Cancel</button>' : ''}
+      <span id="srvMsg" class="muted" style="align-self:center"></span>
+    </div>`;
+
+  const connectForm = `<div style="margin-top:14px"><b>Start syncing</b>
+      <p class="muted" style="margin:4px 0 8px">How should this browser and the server start? This is asked once.</p>
+      ${SYNC_MODES.map(([v, label, hint], i) => `<label class="check" style="align-items:flex-start;margin-bottom:6px"><input type="radio" name="srvMode" value="${v}" ${i === 0 ? 'checked' : ''}>
+        <span><b>${label}</b><br><span class="muted small">${hint}</span></span></label>`).join('')}
+      <button class="primary" id="srvConnect">Connect and sync</button></div>`;
+
+  const connected = `<div style="display:flex;flex-direction:column;gap:6px">
+      <div>Connected to <b>${esc(c.url)}</b>${c.enabled ? '' : ' (paused)'}</div>
+      <div id="srvStatus">${syncSummary(st)}</div>
+      ${conflicts.length ? `<div class="err">${conflicts.length} record${conflicts.length > 1 ? 's' : ''} could not be synced:
+        <ul style="margin:4px 0">${conflicts.slice(-8).reverse().map((x) => `<li>${esc(x.table)} ${esc(String(x.id).slice(0, 8))}: ${
+          x.reason === 'url' ? 'the same product link exists with another id' : esc(x.reason || x.error || 'conflict')}</li>`).join('')}</ul>
+        <button class="small" id="srvClearConflicts">Clear this list</button></div>` : ''}
+      <div class="hint">Syncs after every check run and every few minutes while Chrome is open. The server makes a backup after each check run.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px">
+        <button class="primary" id="srvSync">Sync now</button><button id="srvEdit">Change server…</button>
+        <span style="flex:1"></span><button class="danger" id="srvDisconnect">Disconnect</button></div>
+    </div>`;
+
+  // Connected: status. Otherwise the address/token form, plus the start choices once they are saved.
+  el.innerHTML = `<legend>Home server</legend>${c.connected && !editing ? connected : form + (!c.connected && saved && !editing ? connectForm : '')}`;
+
+  const msg = (t, err) => { const m = $('#srvMsg'); if (m) { m.textContent = t; m.className = err ? 'err' : 'muted'; } };
+  const busy = (b, on, label) => { if (!b) return; b.disabled = on; if (label) b.textContent = label; };
+  const fields = () => ({ url: normalizeServerUrl($('#srvUrl').value), token: $('#srvToken').value.trim() });
+
+  if ($('#srvTest')) $('#srvTest').onclick = async (e) => {
+    const f = fields();
+    const access = requestServerAccess(f.url);
+    busy(e.target, true);
+    try {
+      await access;
+      if (!f.token && !c.hasToken) throw new Error('Enter the token.');
+      const r = await send('serverTest', f); // without a token, the saved one is used
+      msg(`Connected. The server has ${r.summary.products} products from ${r.summary.stores} stores.`);
+    } catch (err) { msg(err.message, true); } finally { busy(e.target, false); }
+  };
+  if ($('#srvSave')) $('#srvSave').onclick = async (e) => {
+    const f = fields();
+    const access = requestServerAccess(f.url);
+    busy(e.target, true);
+    try {
+      await access;
+      if (!f.token && !c.hasToken) throw new Error('Enter the token.');
+      await send('serverTest', f);
+      await send('serverSave', f);
+      delete el.dataset.editing;
+      toast('Server saved');
+      renderServerCard();
+    } catch (err) { msg(err.message, true); busy(e.target, false); }
+  };
+  if ($('#srvCancel')) $('#srvCancel').onclick = () => { delete el.dataset.editing; renderServerCard(); };
+  if ($('#srvEdit')) $('#srvEdit').onclick = () => { el.dataset.editing = '1'; renderServerCard(); };
+  if ($('#srvConnect')) $('#srvConnect').onclick = async (e) => {
+    const mode = ($('input[name=srvMode]:checked') || {}).value;
+    const label = (SYNC_MODES.find((m) => m[0] === mode) || [])[1];
+    if (mode !== 'merge' && !confirm(`${label}?\n\n${SYNC_MODES.find((m) => m[0] === mode)[2]}`)) return;
+    busy(e.target, true, 'Syncing… (the first sync can take a while)');
+    try {
+      const r = await send('serverConnect', { mode });
+      if (!r.ok) throw new Error(r.error || 'Sync failed.');
+      toast(`Synced: ${r.pushed} sent, ${r.pulled} received.`);
+      await load();
+      renderSettings();
+    } catch (err) { toast('Could not connect: ' + err.message, 6000); renderServerCard(); }
+  };
+  if ($('#srvSync')) $('#srvSync').onclick = async (e) => {
+    busy(e.target, true, 'Syncing…');
+    const r = await send('syncNow').catch((err) => ({ ok: false, error: err.message }));
+    if (r && r.ok === false && r.error) toast('Sync failed: ' + r.error, 6000);
+    renderServerCard();
+  };
+  if ($('#srvDisconnect')) $('#srvDisconnect').onclick = async () => {
+    if (!confirm('Stop syncing with the home server? Data in this browser and on the server stays. Connecting again asks how to start.')) return;
+    await send('serverDisconnect');
+    renderSettings();
+  };
+  if ($('#srvClearConflicts')) $('#srvClearConflicts').onclick = async () => { await send('clearSyncConflicts'); renderServerCard(); };
+}
+
 function download(name, text, type) {
   downloadBlob(name, new Blob([text], { type }));
 }
@@ -1349,6 +1491,13 @@ async function renderSide() {
 /* Live updates while a check runs. */
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (changes.syncStatus) {
+    const a = changes.syncStatus.newValue || {};
+    const b = changes.syncStatus.oldValue || {};
+    if (UI.view === 'settings' && a.syncing !== b.syncing) renderServerCard();
+    // A finished sync that brought changes: show them.
+    if (b.syncing && !a.syncing && a.lastResult && (a.lastResult.pulled || a.lastResult.replaced) && a.lastOkAt !== b.lastOkAt) softReload();
+  }
   if (changes.runStatus || changes.lastRun) {
     renderSide();
     const a = changes.runStatus && changes.runStatus.newValue;

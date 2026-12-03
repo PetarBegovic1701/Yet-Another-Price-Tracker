@@ -105,3 +105,44 @@ test('clearAll and a replacing import leave a single reset entry', async () => {
   assert.deepEqual((await db.outbox()).map((e) => e.k), [db.OUTBOX_RESET]);
   assert.ok(await db.get('history', legacyId('history', { id: 9, t: 5 })));
 });
+
+test('the outbox records which fields changed, and adds them up until sent', async () => {
+  await db.ackOutbox(await db.outbox());
+  await db.put('products', { id: 'f1', storeId: 's2', url: 'https://f/1', price: 1, favorite: false, listIds: [] });
+  await db.ackOutbox(await db.outbox());
+
+  await db.update('products', 'f1', (p) => ({ ...p, favorite: true }));
+  await db.update('products', 'f1', (p) => ({ ...p, price: 2 }));
+  let [e] = (await db.outbox()).filter((x) => x.k === 'products|f1');
+  assert.deepEqual([...e.f].sort(), ['favorite', 'price']);
+
+  // A write that changes nothing adds nothing; _rev never counts as a change.
+  await db.ackOutbox(await db.outbox());
+  await db.update('products', 'f1', (p) => ({ ...p, _rev: 5 }));
+  await db.put('products', await db.get('products', 'f1'));
+  assert.equal((await db.outbox()).length, 0);
+
+  // Removing a field counts; a delete is the whole record.
+  await db.update('products', 'f1', ({ listIds, ...p }) => p);
+  [e] = await db.outbox();
+  assert.deepEqual(e.f, ['listIds']);
+  await db.del('products', 'f1');
+  [e] = await db.outbox();
+  assert.equal(e.f, '*');
+});
+
+test('applyRemote does not mark, skips records with local changes, and survives a duplicate url', async () => {
+  await db.ackOutbox(await db.outbox());
+  await db.put('products', { id: 'mine', url: 'https://f/mine', listIds: [] }); // pending local change
+  const r = await db.applyRemote([
+    { table: 'products', id: 'r1', rev: 10, deleted: false, data: { id: 'r1', url: 'https://f/r1', listIds: [] } },
+    { table: 'products', id: 'mine', rev: 11, deleted: false, data: { id: 'mine', url: 'https://f/mine', title: 'server' } },
+    { table: 'products', id: 'r2', rev: 12, deleted: false, data: { id: 'r2', url: 'https://f/r1', listIds: [] } },
+  ]);
+  assert.equal(r.applied, 1);
+  assert.equal(r.skipped, 1);
+  assert.deepEqual(r.failed.map((f) => [f.id, f.error]), [['r2', 'url']]);
+  assert.equal((await db.get('products', 'r1'))._rev, 10);
+  assert.equal((await db.get('products', 'mine')).title, undefined, 'the local change is kept');
+  assert.deepEqual((await db.outbox()).map((x) => x.k), ['products|mine']);
+});

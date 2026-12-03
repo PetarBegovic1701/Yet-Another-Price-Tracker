@@ -4,6 +4,7 @@
 
 import * as db from './lib/db.js';
 import * as rules from './lib/rules.js';
+import * as sync from './lib/sync.js';
 import {
   DAY, getSettings, uid, normalizeUrl, normDomain, originPattern, hasAccess, hostMatches,
   fmtPrice, fmtPct, isDue, nextRunAt, shotsEnabledFor,
@@ -55,6 +56,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
 chrome.runtime.onStartup.addListener(async () => {
   await ensureAlarms();
   tick();
+  serverSync('startup');
 });
 
 chrome.alarms.onAlarm.addListener((a) => {
@@ -72,6 +74,7 @@ loadRun().then((r) => { if (r && r.active) resume(); });
 
 async function tick() {
   await loadRun();
+  serverSyncIfDue('tick');
   if (run && run.active) { resume(); return; }
   const settings = await getSettings();
   const { lastFullRunAt } = await chrome.storage.local.get('lastFullRunAt');
@@ -201,6 +204,8 @@ async function finishRun({ stopped = false } = {}) {
   const { queue, pendingNotes, ...summary } = r;
   run = null;
   await chrome.storage.local.set({ run: null, runStatus: null, lastRun: summary });
+  // The home server takes a backup after each run, once this run's data is pushed.
+  await sync.queueBatch(summary).catch((e) => console.warn('Batch not queued', e));
   chrome.alarms.clear('resume');
   backoff.clear();
   if (notes.length) {
@@ -213,6 +218,27 @@ async function finishRun({ stopped = false } = {}) {
   await closeOffscreen();
   await db.pruneEvents(Date.now() - 400 * DAY).catch(() => {});
   await refreshBadge();
+  serverSync('run');
+}
+
+/* ------------------------------------------------------------------ */
+/* Home server sync (lib/sync.js)                                      */
+/* ------------------------------------------------------------------ */
+
+async function afterSync(r) {
+  if (r && r.ok && (r.pulled || r.replaced)) await refreshBadge();
+  return r;
+}
+
+/** Not during a check run: the run's writes would keep the outbox busy. The run syncs when it ends. */
+function serverSync(reason) {
+  if (run && run.active) return Promise.resolve(null);
+  return sync.syncNow(reason).then(afterSync);
+}
+
+function serverSyncIfDue(reason) {
+  if (run && run.active) return Promise.resolve(null);
+  return sync.syncIfDue(reason).then(afterSync).catch((e) => console.warn('Sync', e));
 }
 
 /* ------------------------------------------------------------------ */
@@ -896,6 +922,23 @@ const handlers = {
   },
 
   async settingsChanged() { tick(); return { ok: true }; },
+
+  /* Home server */
+  async serverStatus() { return sync.status(); },
+  async serverTest({ url, token }) { return sync.test(url, token || (await sync.getConfig()).token); },
+  async serverSave({ url, token }) {
+    const cur = await sync.getConfig();
+    const changed = sync.normalizeServerUrl(url) !== cur.url || (token && token !== cur.token);
+    // Another server (or token) is a new connection: the user chooses again how to start.
+    const patch = { url, ...(token ? { token } : {}) };
+    if (changed && cur.connected) await sync.disconnect();
+    await sync.saveConfig(patch);
+    return sync.status();
+  },
+  async serverConnect({ mode }) { return afterSync(await sync.connect(mode)); },
+  async serverDisconnect() { await sync.disconnect(); return sync.status(); },
+  async syncNow() { return afterSync(await sync.syncNow('manual')); },
+  async clearSyncConflicts() { await sync.clearConflicts(); return sync.status(); },
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
