@@ -24,12 +24,16 @@ check run, and a web app (made for phones, works in any browser) shows and edits
    curl http://127.0.0.1:8787/api/health
    ```
 
-3. Publish it to your tailnet with HTTPS (on the Docker host):
+3. Forward the port to your tailnet (on the Docker host). This adds an entry and leaves other projects on port 443 as
+   they are:
 
    ```sh
-   tailscale serve --bg 8787
-   tailscale serve status        # shows https://<host>.<tailnet>.ts.net
+   tailscale serve --bg --tcp=8787 tcp://localhost:8787
+   tailscale serve status
    ```
+
+   The address is then `http://<host>.<tailnet>.ts.net:8787`. For HTTPS (needed to install the web app on the phone),
+   use `tailscale serve --bg --https=8443 http://127.0.0.1:8787` instead: `https://<host>.<tailnet>.ts.net:8443`.
 
    Use `serve`, never `funnel`: funnel makes it public on the internet.
 
@@ -44,10 +48,10 @@ check run, and a web app (made for phones, works in any browser) shows and edits
 ## Web app (for your phone)
 
 1. Make a token for the phone: `docker compose exec api node src/cli.js token create phone`.
-2. On the phone, with Tailscale connected, open `https://<host>.<tailnet>.ts.net` (the address from `tailscale serve status`).
+2. On the phone, with Tailscale connected, open `http://<host>.<tailnet>.ts.net:8787`.
 3. Paste the token. It is kept on the phone only.
 4. Add it to the home screen: **Share → Add to Home Screen** (iPhone, Safari) or **⋮ → Install app / Add to Home screen**
-   (Android, Chrome). It then opens like an app.
+   (Android, Chrome). It opens like an app only on the HTTPS address. On plain HTTP it is a browser shortcut.
 
 What it does:
 
@@ -60,13 +64,13 @@ What it does:
 - **Status:** counts, the last check run and its backup, the last backup, **Back up now**, disconnect this phone.
 
 Edits are saved on the server right away and reach the extension on its next sync. If the extension changed the same
-product meanwhile, both changes are kept (field by field). Pages you opened stay readable when the phone is offline.
+product meanwhile, both changes are kept (field by field). On the HTTPS address, pages you opened stay readable when the phone is offline.
 Adding new products and starting checks from the phone come in phase 4.
 
 ## Connect the extension
 
 1. Make a token for the browser: `docker compose exec api node src/cli.js token create laptop`.
-2. In the extension: **Dashboard → Settings → Home server**. Enter the address from `tailscale serve status` and the token.
+2. In the extension: **Dashboard → Settings → Home server**. Enter the server address (with `http://` and `:8787`, or the HTTPS address) and the token.
    Click **Test connection**, then **Save**. Chrome asks for access to the server's address: allow it.
 3. Choose how to start, then click **Connect and sync**:
    - **Merge** (recommended): everything from the browser is sent, then what is only on the server comes down.
@@ -97,10 +101,10 @@ In the extension: **Dashboard → Settings → Backup → Download backup (JSON)
 ```sh
 # Add or replace records from the backup, keep everything else:
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-     --data-binary @price-tracker-backup.json "https://<host>.<tailnet>.ts.net/api/import"
+     --data-binary @price-tracker-backup.json "http://<host>.<tailnet>.ts.net:8787/api/import"
 
 # Make the server data exactly the backup (deletes the rest first):
-curl -X POST ... "https://<host>.<tailnet>.ts.net/api/import?mode=replace&confirm=yes"
+curl -X POST ... "http://<host>.<tailnet>.ts.net:8787/api/import?mode=replace&confirm=yes"
 ```
 
 History, alert and screenshot rows get the same ids as in the upgraded extension, so importing twice does not duplicate them.

@@ -1,7 +1,7 @@
 # Price Tracker home server. See server/README.md.
 #   copy .env.example to .env and set POSTGRES_PASSWORD
 #   docker compose up -d --build
-#   tailscale serve --bg 8787
+#   tailscale serve --bg --tcp=8787 tcp://localhost:8787
 
 name: price-tracker
 
@@ -33,7 +33,9 @@ services:
       postgres:
         condition: service_healthy
     environment: &server-env
-      DATABASE_URL: postgres://price_tracker:${POSTGRES_PASSWORD}@postgres:5432/price_tracker
+      # The password is passed on its own (postgres.js and pg_dump read PGPASSWORD), so it needs no URL encoding.
+      DATABASE_URL: postgres://price_tracker@postgres:5432/price_tracker
+      PGPASSWORD: ${POSTGRES_PASSWORD}
       TZ: ${TZ:-UTC}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       IMPORT_LIMIT_MB: ${IMPORT_LIMIT_MB:-512}
@@ -45,7 +47,7 @@ services:
     volumes:
       - shots:/data/shots
     ports:
-      # Localhost only by default: `tailscale serve` on the host publishes it to your tailnet with HTTPS.
+      # Localhost only by default: `tailscale serve --tcp` on the host forwards the same port from your tailnet.
       - "${API_BIND:-127.0.0.1}:${API_PORT:-8787}:8787"
 
   backup:

@@ -13,7 +13,7 @@ Status: phases 0 to 3 done (branch `feature/home-server`). Plan date: 2026-12-03
 ## Architecture
 
 ```
- Phone browser ──HTTPS (tailscale serve)──►  api  (Node 22, Fastify)  ◄──── extension
+ Phone browser ──tailnet (tailscale serve)──►  api  (Node 22, Fastify)  ◄──── extension
                                           │  REST + sync + commands       (IndexedDB = cache + outbox)
                                           ▼
                                        postgres ◄── checker (Node + linkedom, Playwright for JS stores)
@@ -106,12 +106,14 @@ Every mutable row has `rev bigint` (from one global sequence), `updated_at` and 
 - Plain HTML/JS like the extension (no build step), served by `api` at `/`. Reuses `ui/chart.js` and `ui/base.css`.
 - Views: alerts, product list (search, favorites, My categories, store), product view (price chart, history, screenshots,
   target, notes), stores and run status, commands with their status.
-- Installable on the home screen. `tailscale serve` provides the HTTPS that home-screen web apps need.
+- Served as plain HTTP on tailnet port 8787 (`tailscale serve --tcp`), so it does not take port 443 from other
+  projects on the same machine. Installing on the home screen and offline pages need HTTPS: for that, publish it with
+  `tailscale serve --https=8443` instead.
 - Phone alerts: ntfy (self-hosted container) or Web Push. The server sends them for events it creates.
 
 ## Security
 
-- Exposed only on the tailnet (`tailscale serve`, never `funnel`). Postgres is not published outside the compose network.
+- Exposed only on the tailnet (`tailscale serve`, never `funnel`). Tailnet traffic is encrypted by WireGuard, also on plain HTTP. Postgres is not published outside the compose network.
 - The extension and the web app use a bearer token (one per device, revocable, set in Dashboard → Settings → Server).
 - The extension needs host permission for the server URL (`optional_host_permissions` already allows asking for it).
 

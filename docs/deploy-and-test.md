@@ -18,8 +18,8 @@ version of the extension. Make a backup before anything else.
 
 - Docker with the Compose plugin (`docker compose version`) on the server.
 - Tailscale on the server, the laptop and the phone, all in the same tailnet.
-- In the Tailscale admin console (**DNS**), turn on **MagicDNS** and **HTTPS Certificates**. `tailscale serve` needs both
-  to give the server an `https://<host>.<tailnet>.ts.net` address.
+- In the Tailscale admin console (**DNS**), turn on **MagicDNS**, so the server has a name such as
+  `homelab.tail1234.ts.net`.
 
 ### B2. Get the code onto the server
 
@@ -43,7 +43,7 @@ git checkout feature/home-server
 
 ```sh
 cp .env.example .env
-openssl rand -base64 24        # copy the output
+openssl rand -hex 24           # copy the output (letters and digits only: a "$" in .env is read as a variable)
 nano .env                      # set POSTGRES_PASSWORD=<the output>, and TZ (e.g. Europe/Belgrade)
 ```
 
@@ -74,17 +74,29 @@ docker compose logs backup
 **(server)**
 
 ```sh
-tailscale serve --bg 8787
+tailscale serve status        # look first: other projects can already use this machine
+tailscale serve --bg --tcp=8787 tcp://localhost:8787
 tailscale serve status
 ```
 
-`status` shows the address, for example `https://homelab.tail1234.ts.net`. Use it in every step below (called `<server>`).
+This forwards port 8787 on the tailnet to the API, as plain HTTP. It adds a new entry and does not change what other
+projects publish on port 443. Traffic between tailnet devices is encrypted by Tailscale (WireGuard).
+
+The server address is `http://<host>.<tailnet>.ts.net:8787`, for example `http://homelab.tail1234.ts.net:8787`.
+Use it in every step below (called `<server>`). Always type the `http://` and the `:8787`.
 Never use `tailscale funnel`: that would put the server on the public internet.
+
+To remove it later: `tailscale serve --tcp=8787 tcp://localhost:8787 off`.
+
+> **Optional: HTTPS.** Without HTTPS the web app works, but the phone cannot install it as an app and does not keep
+> pages for offline use (browsers allow both only on HTTPS). To get them, publish it on a second HTTPS port instead
+> (this also needs **HTTPS Certificates** on in the admin console):
+> `tailscale serve --bg --https=8443 http://127.0.0.1:8787`. The address is then `https://<host>.<tailnet>.ts.net:8443`.
 
 **(laptop)** Check it from another machine:
 
 ```sh
-curl https://<server>/api/health
+curl <server>/api/health
 ```
 
 ### B6. Make tokens
@@ -130,28 +142,29 @@ If any of these fails, stop here and see Part F.
 ### C3. Connect to the server
 
 1. **Dashboard → Settings → Home server**.
-2. **Server address**: `https://<server>`. **Token**: the `laptop` token.
+2. **Server address**: `<server>` (with `http://` and `:8787`). **Token**: the `laptop` token.
 3. Click **Test connection**. Chrome asks for access to the server's address: **Allow**.
    You should see `Connected. The server has 0 products from 0 stores.`
 4. Click **Save**.
 5. Under **Start syncing**, keep **Merge (recommended)** and click **Connect and sync**.
    The first sync uploads everything (with screenshots), so it can take a minute.
    You should see a message like `Synced: 1234 sent, 0 received.`
-6. The section now shows `Connected to https://<server>`, `Last synced just now`, `Nothing waiting to be sent`.
+6. The section now shows `Connected to <server>`, `Last synced just now`, `Nothing waiting to be sent`.
 
 **(laptop)** Check the counts match the dashboard:
 
 ```sh
-curl -H "Authorization: Bearer <laptop token>" https://<server>/api/summary
+curl -H "Authorization: Bearer <laptop token>" <server>/api/summary
 ```
 
 ## Part D. Open the web app on the phone
 
 1. Make sure the Tailscale app on the phone is connected.
-2. In the phone's browser, open `https://<server>`.
+2. In the phone's browser, open `<server>`.
 3. Paste the `phone` token and tap **Connect**. The **Alerts** tab opens.
 4. Optional: add it to the home screen. iPhone (Safari): **Share → Add to Home Screen**.
-   Android (Chrome): **⋮ → Add to Home screen** or **Install app**. It then opens without the browser bars.
+   Android (Chrome): **⋮ → Add to Home screen**. Over plain HTTP this is a shortcut that opens the browser. To install it
+   as an app (no browser bars, offline pages), use the HTTPS option in B5.
 5. Look through the tabs: **Alerts**, **Products** (filters, search, the small charts), a product (chart, screenshots,
    recorded prices), **Lists**, **Status**.
 
@@ -199,8 +212,9 @@ background worker) and the **Errors** button.
 
 | Problem | Fix |
 | --- | --- |
-| `Can't reach the server (...). Is Tailscale connected?` | Tailscale is off on the laptop or phone, or the address is wrong. Open `https://<server>/api/health` in the browser. |
-| `tailscale serve` gives no https address | Turn on **MagicDNS** and **HTTPS Certificates** in the Tailscale admin console (B1). |
+| `Can't reach the server (...). Is Tailscale connected?` | Tailscale is off on the laptop or phone, or the address is wrong. Open `<server>/api/health` in the browser. |
+| The browser changes the address to `https://` and fails | Type the full address with `http://` and `:8787`. If it still changes, use the Tailscale IP: `http://<ip>:8787` (`tailscale ip -4` on the server). |
+| Another project on this machine stopped working | Its `tailscale serve` entry was replaced. Run `tailscale serve status`, then run that project's own `tailscale serve` command again. |
 | `Unknown or revoked token` | Make a new token (B6) and enter it again. |
 | `Chrome access to the server was not allowed` | Click **Test connection** again and choose **Allow**. |
 | "records could not be synced" in the Home server section | The same product link exists twice with different ids (added separately on both sides). Delete one copy, then **Clear this list**. |
